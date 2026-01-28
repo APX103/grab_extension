@@ -288,6 +288,26 @@
           const domAnalysis = analyzeDOMStructure();
           sendResponse({ success: true, data: domAnalysis });
           break;
+        
+        case 'SCROLL_PAGE':
+          scrollPage(data);
+          sendResponse({ success: true });
+          break;
+        
+        case 'GO_TO_NEXT_PAGE':
+          const navResult = goToNextPage(data);
+          sendResponse({ success: true, data: navResult });
+          break;
+        
+        case 'CLICK_LOAD_MORE':
+          const loadMoreResult = clickLoadMore(data);
+          sendResponse({ success: true, data: loadMoreResult });
+          break;
+        
+        case 'DETECT_PAGINATION':
+          const paginationInfo = detectPagination();
+          sendResponse({ success: true, data: paginationInfo });
+          break;
           
         default:
           sendResponse({ success: false, error: 'Unknown action' });
@@ -358,13 +378,16 @@
       ? document.querySelectorAll(containerSelector)
       : [document.body];
     
+    console.log('[ExtractData] containerSelector:', containerSelector, 'found:', containers.length);
+    console.log('[ExtractData] fieldsConfig:', fieldsConfig);
+    
     const results = [];
     
     for (const container of containers) {
       const row = {};
       
       for (const [fieldName, config] of Object.entries(fieldsConfig)) {
-        const { selectors, extractType = 'text' } = config;
+        const { selectors, extractType = 'text', fieldType } = config;
         
         for (const selector of selectors) {
           try {
@@ -381,30 +404,47 @@
             const element = container.querySelector(actualSelector);
             if (element) {
               let value;
+              
+              // 如果选择器明确指定了属性
               if (attrName) {
                 value = element.getAttribute(attrName);
-              } else {
+              }
+              // 根据 extractType 或 fieldType 决定提取方式
+              else if (extractType === 'attribute' || fieldType === 'link') {
+                // 链接类型优先获取 href
+                value = element.getAttribute('href') || element.getAttribute('src') || element.textContent?.trim();
+              }
+              else if (fieldType === 'media') {
+                // 媒体类型优先获取 src
+                value = element.getAttribute('src') || element.getAttribute('data-src') || element.getAttribute('href');
+              }
+              else {
+                // 默认提取文本
                 value = element.textContent?.trim();
               }
               
               if (value) {
                 row[fieldName] = value;
+                console.log(`[ExtractData] ${fieldName}: found value with selector "${actualSelector}":`, value.substring(0, 50));
                 break;
               }
             }
           } catch (e) {
+            console.warn(`[ExtractData] Error with selector "${selector}":`, e.message);
             // 继续尝试下一个选择器
           }
         }
         
         if (!row[fieldName]) {
           row[fieldName] = null;
+          console.log(`[ExtractData] ${fieldName}: no value found`);
         }
       }
       
       results.push(row);
     }
     
+    console.log('[ExtractData] Results:', results.length, 'rows');
     return results;
   }
 
@@ -535,91 +575,241 @@
   
   /**
    * 从元素中提取示例字段
+   * 重要：确保返回的选择器能实际匹配到有内容的元素
    */
   function extractSampleFields(element) {
     if (!element) return [];
     
     const fields = [];
     
-    // 检查标题
-    const heading = element.querySelector('h1, h2, h3, h4, h5, h6, [class*="title"], [class*="name"]');
-    if (heading) {
+    /**
+     * 尝试多个选择器，返回第一个能匹配到有效内容的选择器
+     */
+    function findWorkingSelector(selectors, extractAttr = null) {
+      for (const selector of selectors) {
+        try {
+          const el = element.querySelector(selector);
+          if (el) {
+            let value;
+            if (extractAttr) {
+              value = el.getAttribute(extractAttr);
+            } else {
+              value = el.textContent?.trim();
+            }
+            
+            if (value && value.length > 0) {
+              // 生成一个精确的选择器
+              const preciseSelector = generatePreciseSelector(el, element);
+              return {
+                selector: preciseSelector,
+                value: value.substring(0, 100),
+                element: el
+              };
+            }
+          }
+        } catch (e) {}
+      }
+      return null;
+    }
+    
+    /**
+     * 生成精确选择器（相对于容器）
+     */
+    function generatePreciseSelector(el, container) {
+      // 优先使用唯一性高的选择器
+      
+      // 1. itemprop
+      if (el.hasAttribute('itemprop')) {
+        return `[itemprop="${el.getAttribute('itemprop')}"]`;
+      }
+      
+      // 2. data-* 属性
+      const dataAttrs = ['data-field', 'data-type', 'data-name', 'data-id'];
+      for (const attr of dataAttrs) {
+        if (el.hasAttribute(attr)) {
+          return `[${attr}="${el.getAttribute(attr)}"]`;
+        }
+      }
+      
+      // 3. 特定 class（选择最长/最具体的）
+      if (el.className && typeof el.className === 'string') {
+        const classes = el.className.split(/\s+/).filter(c => c.length > 2 && !c.match(/^(active|selected|hover|focus|show|hide|visible|hidden)$/));
+        if (classes.length > 0) {
+          const bestClass = classes.sort((a, b) => b.length - a.length)[0];
+          // 验证这个选择器在容器内是否唯一或至少能匹配
+          const testSelector = `.${bestClass}`;
+          if (container.querySelector(testSelector)) {
+            return testSelector;
+          }
+        }
+      }
+      
+      // 4. 标签 + class 组合
+      const tag = el.tagName.toLowerCase();
+      if (el.className && typeof el.className === 'string') {
+        const firstClass = el.className.split(/\s+/)[0];
+        if (firstClass) {
+          return `${tag}.${firstClass}`;
+        }
+      }
+      
+      // 5. 只用标签
+      return tag;
+    }
+    
+    // === 检测各类字段 ===
+    
+    // 1. 标题字段
+    const titleResult = findWorkingSelector([
+      '[itemprop="name"]',
+      '[itemprop="headline"]',
+      'h1', 'h2', 'h3', 'h4',
+      '[class*="title"]',
+      '[class*="name"]:not(input)',
+      '[class*="heading"]',
+      '[class*="header"] > *:first-child'
+    ]);
+    if (titleResult) {
       fields.push({
         name: '标题',
         type: 'text',
-        selector: getSimpleSelector(heading, element),
-        sample: heading.textContent?.trim().substring(0, 50)
+        selector: titleResult.selector,
+        sample: titleResult.value
       });
     }
     
-    // 检查链接
-    const link = element.querySelector('a[href]');
-    if (link) {
+    // 2. 链接字段
+    const linkResult = findWorkingSelector([
+      'a[href]:not([href="#"]):not([href="javascript:void(0)"])',
+      '[itemprop="url"]'
+    ], 'href');
+    if (linkResult) {
+      // 对于链接，使用特殊格式
       fields.push({
         name: '链接',
         type: 'link',
-        selector: 'a[href]',
-        sample: link.href
+        selector: linkResult.selector + '@href',
+        sample: linkResult.value
       });
     }
     
-    // 检查图片
-    const img = element.querySelector('img[src], img[data-src]');
-    if (img) {
+    // 3. 图片字段
+    const imgResult = findWorkingSelector([
+      'img[src]:not([src=""])',
+      'img[data-src]',
+      '[itemprop="image"]',
+      '[class*="image"] img',
+      '[class*="thumb"] img',
+      '[class*="cover"] img'
+    ], 'src') || findWorkingSelector([
+      'img[data-src]'
+    ], 'data-src');
+    if (imgResult) {
       fields.push({
         name: '图片',
         type: 'media',
-        selector: 'img',
-        sample: img.src || img.dataset.src
+        selector: imgResult.selector + '@src',
+        sample: imgResult.value
       });
     }
     
-    // 检查价格
-    const price = element.querySelector('[class*="price"], [class*="cost"], [class*="amount"]');
-    if (price) {
+    // 4. 价格字段
+    const priceResult = findWorkingSelector([
+      '[itemprop="price"]',
+      '[class*="price"]:not([class*="original"])',
+      '[class*="cost"]',
+      '[class*="amount"]',
+      '[class*="money"]',
+      '[data-price]'
+    ]);
+    if (priceResult && /[\d¥$€£]/.test(priceResult.value)) {
       fields.push({
         name: '价格',
         type: 'number',
-        selector: getSimpleSelector(price, element),
-        sample: price.textContent?.trim()
+        selector: priceResult.selector,
+        sample: priceResult.value
       });
     }
     
-    // 检查时间
-    const time = element.querySelector('time, [class*="date"], [class*="time"]');
-    if (time) {
+    // 5. 时间字段
+    const timeResult = findWorkingSelector([
+      'time[datetime]',
+      '[itemprop="datePublished"]',
+      '[itemprop="dateCreated"]',
+      '[class*="date"]',
+      '[class*="time"]',
+      '[class*="publish"]'
+    ]);
+    if (timeResult) {
+      // 对于 time 标签优先取 datetime 属性
+      let selector = timeResult.selector;
+      const timeEl = timeResult.element;
+      if (timeEl && timeEl.hasAttribute('datetime')) {
+        selector = selector + '@datetime';
+      }
       fields.push({
         name: '时间',
         type: 'time',
-        selector: getSimpleSelector(time, element),
-        sample: time.textContent?.trim() || time.getAttribute('datetime')
+        selector: selector,
+        sample: timeResult.value
       });
     }
     
-    // 检查描述
-    const desc = element.querySelector('[class*="desc"], [class*="summary"], [class*="content"], p');
-    if (desc && !fields.some(f => f.name === '描述')) {
+    // 6. 描述字段
+    const descResult = findWorkingSelector([
+      '[itemprop="description"]',
+      '[class*="desc"]',
+      '[class*="summary"]',
+      '[class*="intro"]',
+      '[class*="abstract"]',
+      '[class*="content"] > p:first-child',
+      'p'
+    ]);
+    if (descResult && descResult.value.length > 10 && !fields.some(f => f.sample === descResult.value)) {
       fields.push({
         name: '描述',
         type: 'text',
-        selector: getSimpleSelector(desc, element),
-        sample: desc.textContent?.trim().substring(0, 100)
+        selector: descResult.selector,
+        sample: descResult.value
       });
     }
     
-    // 检查 Schema.org 属性
+    // 7. 检查 Schema.org 属性（补充其他未检测到的）
     const schemaProps = element.querySelectorAll('[itemprop]');
     schemaProps.forEach(el => {
       const propName = el.getAttribute('itemprop');
-      if (propName && !fields.some(f => f.selector.includes(propName))) {
-        fields.push({
-          name: propName,
-          type: 'text',
-          selector: `[itemprop="${propName}"]`,
-          sample: el.textContent?.trim().substring(0, 50)
-        });
+      // 跳过已经添加的常见属性
+      const commonProps = ['name', 'headline', 'url', 'image', 'price', 'datePublished', 'dateCreated', 'description'];
+      if (propName && !commonProps.includes(propName) && !fields.some(f => f.selector.includes(`itemprop="${propName}"`))) {
+        const value = el.textContent?.trim();
+        if (value && value.length > 0) {
+          fields.push({
+            name: propName,
+            type: 'text',
+            selector: `[itemprop="${propName}"]`,
+            sample: value.substring(0, 50)
+          });
+        }
       }
     });
+    
+    // 8. 尝试检测其他有意义的字段（如作者、分类等）
+    const authorResult = findWorkingSelector([
+      '[itemprop="author"]',
+      '[class*="author"]',
+      '[class*="writer"]',
+      '[class*="creator"]'
+    ]);
+    if (authorResult && !fields.some(f => f.name === '作者')) {
+      fields.push({
+        name: '作者',
+        type: 'text',
+        selector: authorResult.selector,
+        sample: authorResult.value
+      });
+    }
+    
+    console.log('[ExtractSampleFields] Found fields:', fields.map(f => ({ name: f.name, selector: f.selector, sample: f.sample?.substring(0, 30) })));
     
     return fields.slice(0, 8);
   }
@@ -640,6 +830,340 @@
     
     // 使用标签
     return element.tagName.toLowerCase();
+  }
+  
+  /**
+   * 滚动页面
+   */
+  function scrollPage(options = {}) {
+    console.log('[Scroll] Scrolling page...');
+    
+    if (options.scrollToBottom) {
+      // 滚动到页面底部
+      window.scrollTo({
+        top: document.body.scrollHeight,
+        behavior: 'smooth'
+      });
+    } else if (options.scrollBy) {
+      // 滚动指定距离
+      window.scrollBy({
+        top: options.scrollBy,
+        behavior: 'smooth'
+      });
+    } else {
+      // 默认滚动一屏
+      window.scrollBy({
+        top: window.innerHeight * 0.8,
+        behavior: 'smooth'
+      });
+    }
+  }
+  
+  /**
+   * 检测翻页元素
+   */
+  function detectPagination() {
+    const result = {
+      hasNext: false,
+      nextSelector: null,
+      paginationType: null
+    };
+    
+    // 常见的下一页选择器
+    const nextPageSelectors = [
+      // 明确的下一页按钮
+      'a[rel="next"]',
+      '[aria-label*="下一页"]',
+      '[aria-label*="Next"]',
+      '[aria-label*="next"]',
+      '[title*="下一页"]',
+      '[title*="Next"]',
+      
+      // 文本匹配
+      'a:contains("下一页")',
+      'button:contains("下一页")',
+      'a:contains("Next")',
+      'button:contains("Next")',
+      
+      // 类名匹配
+      '.next-page',
+      '.pagination-next',
+      '.page-next',
+      '[class*="next-page"]',
+      '[class*="pagination"] [class*="next"]',
+      '[class*="pager"] [class*="next"]',
+      
+      // 图标按钮
+      '.pagination a:last-child',
+      '.pagination li:last-child a',
+      '[class*="pagination"] a:last-of-type',
+      
+      // 箭头
+      'a[href*="page="]',
+      'a[href*="p="]'
+    ];
+    
+    for (const selector of nextPageSelectors) {
+      try {
+        // 特殊处理 :contains 伪选择器
+        if (selector.includes(':contains(')) {
+          const match = selector.match(/(.*):contains\("(.+)"\)/);
+          if (match) {
+            const [, baseSelector, text] = match;
+            const elements = document.querySelectorAll(baseSelector || '*');
+            for (const el of elements) {
+              if (el.textContent.includes(text) && !el.hasAttribute('disabled')) {
+                result.hasNext = true;
+                result.nextSelector = generateSelectorFromElement(el);
+                result.paginationType = 'click';
+                console.log('[Pagination] Found next button by text:', text);
+                return result;
+              }
+            }
+          }
+          continue;
+        }
+        
+        const el = document.querySelector(selector);
+        if (el && !el.hasAttribute('disabled') && !el.classList.contains('disabled')) {
+          result.hasNext = true;
+          result.nextSelector = selector;
+          result.paginationType = 'click';
+          console.log('[Pagination] Found next button:', selector);
+          return result;
+        }
+      } catch (e) {
+        // 选择器无效，继续尝试
+      }
+    }
+    
+    console.log('[Pagination] No next page button found');
+    return result;
+  }
+  
+  /**
+   * 前往下一页
+   */
+  function goToNextPage(options = {}) {
+    console.log('[Pagination] Attempting to go to next page:', options);
+    
+    const result = { navigated: false, method: null };
+    
+    // 根据类型处理
+    if (options.type === 'url' && options.urlPattern) {
+      // URL 参数方式翻页
+      result.navigated = navigateByUrl(options.urlPattern);
+      result.method = 'url';
+    } else if (options.type === 'click' && options.selector) {
+      // 点击按钮方式翻页
+      result.navigated = clickNextButton(options.selector);
+      result.method = 'click';
+    } else {
+      // 自动检测
+      const detection = detectPagination();
+      if (detection.hasNext && detection.nextSelector) {
+        result.navigated = clickNextButton(detection.nextSelector);
+        result.method = 'auto-click';
+      }
+    }
+    
+    console.log('[Pagination] Navigation result:', result);
+    return result;
+  }
+  
+  /**
+   * 点击下一页按钮
+   */
+  function clickNextButton(selector) {
+    try {
+      // 尝试多种选择器匹配
+      let element = null;
+      
+      // 直接选择器
+      element = document.querySelector(selector);
+      
+      // 如果没找到，尝试文本匹配
+      if (!element) {
+        const allLinks = document.querySelectorAll('a, button');
+        for (const el of allLinks) {
+          const text = el.textContent.trim().toLowerCase();
+          if (text === '下一页' || text === 'next' || text === '>' || text === '»') {
+            element = el;
+            break;
+          }
+        }
+      }
+      
+      if (element) {
+        console.log('[Pagination] Clicking element:', element);
+        
+        // 滚动到元素可见
+        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        
+        // 短暂延迟后点击
+        setTimeout(() => {
+          element.click();
+        }, 300);
+        
+        return true;
+      }
+      
+      console.log('[Pagination] No element found for selector:', selector);
+      return false;
+    } catch (error) {
+      console.error('[Pagination] Click error:', error);
+      return false;
+    }
+  }
+  
+  /**
+   * 点击加载更多按钮
+   */
+  function clickLoadMore(options = {}) {
+    console.log('[LoadMore] Attempting to click load more:', options);
+    
+    const result = { clicked: false, method: null };
+    
+    // 如果指定了选择器
+    if (options.type === 'selector' && options.selector) {
+      const element = document.querySelector(options.selector);
+      if (element && isElementVisible(element)) {
+        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => element.click(), 200);
+        result.clicked = true;
+        result.method = 'custom-selector';
+        return result;
+      }
+    }
+    
+    // 自动检测加载更多按钮
+    const loadMoreSelectors = [
+      // 明确的加载更多
+      '[class*="load-more"]',
+      '[class*="loadmore"]',
+      '[class*="load_more"]',
+      '[data-action*="load"]',
+      '[data-action*="more"]',
+      
+      // 文本匹配 - 会在下面特殊处理
+      'button',
+      'a',
+      'div[role="button"]',
+      'span[role="button"]'
+    ];
+    
+    // 先尝试 class 匹配
+    for (const selector of loadMoreSelectors.slice(0, 5)) {
+      try {
+        const elements = document.querySelectorAll(selector);
+        for (const el of elements) {
+          if (isElementVisible(el) && !el.hasAttribute('disabled')) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            setTimeout(() => el.click(), 200);
+            result.clicked = true;
+            result.method = 'class-match';
+            console.log('[LoadMore] Clicked element:', el);
+            return result;
+          }
+        }
+      } catch (e) {}
+    }
+    
+    // 文本匹配
+    const loadMoreTexts = ['加载更多', '查看更多', '显示更多', '更多', 'Load More', 'Show More', 'View More', 'More'];
+    const clickableElements = document.querySelectorAll('button, a, [role="button"], [class*="btn"], [class*="button"]');
+    
+    for (const el of clickableElements) {
+      const text = el.textContent?.trim().toLowerCase() || '';
+      const matchesText = loadMoreTexts.some(t => text.includes(t.toLowerCase()));
+      
+      if (matchesText && isElementVisible(el) && !el.hasAttribute('disabled')) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => el.click(), 200);
+        result.clicked = true;
+        result.method = 'text-match';
+        console.log('[LoadMore] Clicked element by text:', el.textContent?.trim());
+        return result;
+      }
+    }
+    
+    console.log('[LoadMore] No load more button found');
+    return result;
+  }
+  
+  /**
+   * 检查元素是否可见
+   */
+  function isElementVisible(el) {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    const style = window.getComputedStyle(el);
+    return rect.width > 0 && 
+           rect.height > 0 && 
+           style.display !== 'none' && 
+           style.visibility !== 'hidden' &&
+           style.opacity !== '0';
+  }
+  
+  /**
+   * 通过 URL 参数翻页
+   */
+  function navigateByUrl(pattern) {
+    try {
+      const currentUrl = new URL(window.location.href);
+      
+      // 解析当前页码
+      let currentPage = 1;
+      const pageParams = ['page', 'p', 'pn', 'pageNum', 'pageNo'];
+      
+      for (const param of pageParams) {
+        const value = currentUrl.searchParams.get(param);
+        if (value) {
+          currentPage = parseInt(value) || 1;
+          break;
+        }
+      }
+      
+      // 如果有自定义模式
+      if (pattern) {
+        // 支持 {n} 作为页码占位符
+        const nextPage = currentPage + 1;
+        let newUrl = pattern.replace('{n}', String(nextPage));
+        
+        // 如果模式是相对路径
+        if (!newUrl.startsWith('http')) {
+          if (newUrl.startsWith('?')) {
+            newUrl = currentUrl.origin + currentUrl.pathname + newUrl;
+          } else {
+            newUrl = currentUrl.origin + '/' + newUrl;
+          }
+        }
+        
+        console.log('[Pagination] Navigating to URL:', newUrl);
+        window.location.href = newUrl;
+        return true;
+      }
+      
+      // 自动检测并递增页码参数
+      for (const param of pageParams) {
+        if (currentUrl.searchParams.has(param)) {
+          currentUrl.searchParams.set(param, String(currentPage + 1));
+          console.log('[Pagination] Navigating to URL:', currentUrl.toString());
+          window.location.href = currentUrl.toString();
+          return true;
+        }
+      }
+      
+      // 尝试添加 page 参数
+      currentUrl.searchParams.set('page', '2');
+      console.log('[Pagination] Adding page param, navigating to:', currentUrl.toString());
+      window.location.href = currentUrl.toString();
+      return true;
+      
+    } catch (error) {
+      console.error('[Pagination] URL navigation error:', error);
+      return false;
+    }
   }
 
   // 启动

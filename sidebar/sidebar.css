@@ -712,3 +712,186 @@ textarea:focus {
   border-radius: 6px;
   margin: 12px 0;
 }
+
+/* 抓取选项 */
+.scrape-options-section {
+  background: #FAFAFA;
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 16px;
+  border: 1px solid #e0e0e0;
+}
+
+.scrape-options-section .section-header {
+  margin-bottom: 12px;
+}
+
+.scrape-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.option-group {
+  background: white;
+  border-radius: 6px;
+  padding: 12px;
+  border: 1px solid #e8e8e8;
+}
+
+.option-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.option-checkbox input[type="checkbox"] {
+  display: none;
+}
+
+.option-checkbox .checkmark {
+  width: 18px;
+  height: 18px;
+  border: 2px solid #ccc;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s;
+}
+
+.option-checkbox input:checked + .checkmark {
+  background: #4CAF50;
+  border-color: #4CAF50;
+}
+
+.option-checkbox input:checked + .checkmark::after {
+  content: '✓';
+  color: white;
+  font-size: 12px;
+  font-weight: bold;
+}
+
+.option-checkbox .option-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: #333;
+}
+
+.option-detail {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #e8e8e8;
+}
+
+.sub-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.sub-option:last-child {
+  margin-bottom: 0;
+}
+
+.sub-option label {
+  font-size: 13px;
+  color: #666;
+  min-width: 80px;
+}
+
+.sub-option input[type="number"],
+.sub-option input[type="text"],
+.sub-option select {
+  flex: 1;
+  padding: 8px 10px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.sub-option input[type="number"] {
+  max-width: 80px;
+}
+
+.sub-option select {
+  background: white;
+}
+
+.sub-option input:focus,
+.sub-option select:focus {
+  outline: none;
+  border-color: #4CAF50;
+}
+
+/* 抓取进度 */
+.scrape-progress {
+  background: #E3F2FD;
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.scrape-progress .progress-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.scrape-progress .progress-title {
+  font-weight: 600;
+  color: #1565C0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.scrape-progress .progress-stats {
+  font-size: 13px;
+  color: #666;
+}
+
+.scrape-progress .progress-bar {
+  height: 8px;
+  background: #BBDEFB;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.scrape-progress .progress-fill {
+  height: 100%;
+  background: #2196F3;
+  border-radius: 4px;
+  transition: width 0.3s ease;
+}
+
+.scrape-progress .progress-log {
+  margin-top: 12px;
+  max-height: 100px;
+  overflow-y: auto;
+  font-size: 12px;
+  color: #555;
+}
+
+.scrape-progress .log-item {
+  padding: 4px 0;
+  border-bottom: 1px solid #e0e0e0;
+}
+
+.scrape-progress .log-item:last-child {
+  border-bottom: none;
+}
+
+.btn-cancel-scrape {
+  padding: 8px 16px;
+  background: #f44336;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 13px;
+}

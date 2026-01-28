@@ -12,6 +12,7 @@ class SidebarController {
     this.extractedData = [];
     this.selectorEditor = null;
     this.isAnalyzing = false;
+    this.isScraping = false;
     
     this.init();
   }
@@ -50,8 +51,31 @@ class SidebarController {
       if (e.key === 'Enter') this.sendAIChat();
     });
     
+    // 抓取选项切换
+    document.getElementById('opt-scroll-load')?.addEventListener('change', (e) => {
+      document.getElementById('scroll-options').style.display = e.target.checked ? 'block' : 'none';
+    });
+    
+    document.getElementById('opt-load-more')?.addEventListener('change', (e) => {
+      document.getElementById('load-more-options').style.display = e.target.checked ? 'block' : 'none';
+    });
+    
+    document.getElementById('load-more-type')?.addEventListener('change', (e) => {
+      document.getElementById('load-more-selector-group').style.display = e.target.value === 'selector' ? 'flex' : 'none';
+    });
+    
+    document.getElementById('opt-pagination')?.addEventListener('change', (e) => {
+      document.getElementById('pagination-options').style.display = e.target.checked ? 'block' : 'none';
+    });
+    
+    document.getElementById('pagination-type')?.addEventListener('change', (e) => {
+      const type = e.target.value;
+      document.getElementById('pagination-selector-group').style.display = type === 'click' ? 'flex' : 'none';
+      document.getElementById('pagination-url-group').style.display = type === 'url' ? 'flex' : 'none';
+    });
+    
     // 步骤导航
-    document.getElementById('btn-next-1')?.addEventListener('click', () => this.goToStep(2));
+    document.getElementById('btn-next-1')?.addEventListener('click', () => this.startScraping());
     document.getElementById('btn-back-1')?.addEventListener('click', () => this.goToStep(1));
     document.getElementById('btn-next-2')?.addEventListener('click', () => this.goToStep(3));
     document.getElementById('btn-back-2')?.addEventListener('click', () => this.goToStep(2));
@@ -69,6 +93,412 @@ class SidebarController {
     document.getElementById('btn-new-task')?.addEventListener('click', () => {
       this.resetTask();
     });
+  }
+  
+  /**
+   * 获取抓取选项
+   */
+  getScrapeOptions() {
+    return {
+      scrollLoad: {
+        enabled: document.getElementById('opt-scroll-load')?.checked || false,
+        times: parseInt(document.getElementById('scroll-times')?.value) || 3,
+        interval: parseFloat(document.getElementById('scroll-interval')?.value) || 1
+      },
+      loadMore: {
+        enabled: document.getElementById('opt-load-more')?.checked || false,
+        type: document.getElementById('load-more-type')?.value || 'auto',
+        selector: document.getElementById('load-more-selector')?.value || '',
+        maxTimes: parseInt(document.getElementById('load-more-times')?.value) || 5,
+        interval: parseFloat(document.getElementById('load-more-interval')?.value) || 1.5
+      },
+      pagination: {
+        enabled: document.getElementById('opt-pagination')?.checked || false,
+        type: document.getElementById('pagination-type')?.value || 'auto',
+        selector: document.getElementById('pagination-selector')?.value || '',
+        urlPattern: document.getElementById('pagination-url-pattern')?.value || '',
+        maxPages: parseInt(document.getElementById('max-pages')?.value) || 5
+      }
+    };
+  }
+  
+  /**
+   * 开始抓取
+   */
+  async startScraping() {
+    const options = this.getScrapeOptions();
+    console.log('[Sidebar] Starting scrape with options:', options);
+    
+    // 切换到预览步骤
+    this.goToStep(2);
+    
+    // 显示进度
+    const reportDiv = document.getElementById('extraction-report');
+    const thead = document.querySelector('#preview-table thead');
+    const tbody = document.querySelector('#preview-table tbody');
+    
+    const fieldNames = this.fields.map(f => f.name).filter(n => n);
+    thead.innerHTML = `<tr>${fieldNames.map(n => `<th>${n}</th>`).join('')}</tr>`;
+    
+    // 显示抓取进度
+    reportDiv.innerHTML = `
+      <div class="scrape-progress">
+        <div class="progress-header">
+          <span class="progress-title">
+            <span class="loading-spinner"></span>
+            正在抓取数据...
+          </span>
+          <button class="btn-cancel-scrape" id="btn-cancel-scrape">取消</button>
+        </div>
+        <div class="progress-bar">
+          <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+        </div>
+        <div class="progress-stats" id="progress-stats">准备中...</div>
+        <div class="progress-log" id="progress-log"></div>
+      </div>
+    `;
+    
+    this.isScraping = true;
+    document.getElementById('btn-cancel-scrape')?.addEventListener('click', () => {
+      this.isScraping = false;
+      this.addProgressLog('用户取消抓取');
+    });
+    
+    tbody.innerHTML = '<tr><td colspan="' + fieldNames.length + '">正在抓取数据...</td></tr>';
+    
+    try {
+      await this.executeScraping(options, fieldNames);
+    } catch (error) {
+      console.error('Scraping failed:', error);
+      this.addProgressLog(`❌ 抓取出错: ${error.message}`);
+    }
+    
+    this.isScraping = false;
+    this.showScrapingComplete();
+  }
+  
+  /**
+   * 执行抓取
+   */
+  async executeScraping(options, fieldNames) {
+    const fieldsConfig = this.buildFieldsConfig();
+    this.extractedData = [];
+    let currentPage = 1;
+    let totalMaxOperations = options.pagination.enabled ? options.pagination.maxPages : 1;
+    
+    // 用于去重
+    const seenDataKeys = new Set();
+    
+    do {
+      if (!this.isScraping) break;
+      
+      let loadMoreCount = 0;
+      
+      // 1. 滚动加载（如果启用）
+      if (options.scrollLoad.enabled) {
+        this.updateProgressStats(`第 ${currentPage} 页: 滚动加载中...`);
+        try {
+          await this.executeScrollLoad(options.scrollLoad);
+          this.addProgressLog(`📜 滚动加载完成`);
+        } catch (e) {
+          this.addProgressLog(`⚠️ 滚动加载出错，继续采集: ${e.message}`);
+        }
+      }
+      
+      // 2. 点击加载更多（如果启用）
+      if (options.loadMore.enabled) {
+        this.updateProgressStats(`第 ${currentPage} 页: 点击加载更多...`);
+        try {
+          loadMoreCount = await this.executeLoadMore(options.loadMore);
+          if (loadMoreCount > 0) {
+            this.addProgressLog(`➕ 成功点击加载更多 ${loadMoreCount} 次`);
+          } else {
+            this.addProgressLog(`⚠️ 未找到加载更多按钮，继续采集`);
+          }
+        } catch (e) {
+          this.addProgressLog(`⚠️ 加载更多出错，继续采集: ${e.message}`);
+        }
+      }
+      
+      // 3. 提取当前页数据
+      this.updateProgressStats(`第 ${currentPage} 页: 提取数据中...`);
+      this.addProgressLog(`📄 正在提取第 ${currentPage} 页数据...`);
+      
+      try {
+        const pageData = await this.extractCurrentPage(fieldsConfig);
+        
+        if (pageData && pageData.length > 0) {
+          // 去重：基于数据内容生成 key
+          let newCount = 0;
+          for (const row of pageData) {
+            const key = JSON.stringify(row);
+            if (!seenDataKeys.has(key)) {
+              seenDataKeys.add(key);
+              this.extractedData.push(row);
+              newCount++;
+            }
+          }
+          
+          this.addProgressLog(`✅ 第 ${currentPage} 页提取了 ${pageData.length} 条数据（${newCount} 条新数据）`);
+          this.updatePreviewTable(fieldNames);
+        } else {
+          this.addProgressLog(`⚠️ 第 ${currentPage} 页未提取到数据，继续尝试`);
+        }
+      } catch (e) {
+        this.addProgressLog(`⚠️ 提取出错: ${e.message}，继续尝试`);
+      }
+      
+      // 更新进度
+      const progress = (currentPage / totalMaxOperations) * 100;
+      document.getElementById('progress-fill').style.width = `${Math.min(progress, 100)}%`;
+      
+      // 4. 翻页（如果启用）
+      if (!this.isScraping) break;
+      if (!options.pagination.enabled) break;
+      if (currentPage >= options.pagination.maxPages) {
+        this.addProgressLog(`📊 已达到最大页数 ${options.pagination.maxPages}`);
+        break;
+      }
+      
+      // 尝试翻页
+      let hasNextPage = false;
+      try {
+        hasNextPage = await this.goToNextPage(options.pagination);
+      } catch (e) {
+        this.addProgressLog(`⚠️ 翻页出错: ${e.message}`);
+      }
+      
+      if (!hasNextPage) {
+        this.addProgressLog('📊 没有更多页面或翻页失败');
+        break;
+      }
+      
+      currentPage++;
+      this.addProgressLog(`➡️ 正在前往第 ${currentPage} 页...`);
+      
+      // 等待页面加载
+      await this.sleep(1500);
+      
+    } while (this.isScraping);
+    
+    // 确保至少提取了当前可见的数据
+    if (this.extractedData.length === 0) {
+      this.addProgressLog('⚠️ 未通过配置选项获取到数据，尝试直接采集当前页...');
+      try {
+        const fallbackData = await this.extractCurrentPage(fieldsConfig);
+        if (fallbackData && fallbackData.length > 0) {
+          this.extractedData = fallbackData;
+          this.addProgressLog(`✅ 直接采集获取了 ${fallbackData.length} 条数据`);
+          this.updatePreviewTable(fieldNames);
+        }
+      } catch (e) {
+        this.addProgressLog(`❌ 直接采集也失败: ${e.message}`);
+      }
+    }
+  }
+  
+  /**
+   * 执行加载更多
+   */
+  async executeLoadMore(loadMoreOptions) {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    let successCount = 0;
+    
+    for (let i = 0; i < loadMoreOptions.maxTimes; i++) {
+      if (!this.isScraping) break;
+      
+      this.addProgressLog(`➕ 尝试加载更多 ${i + 1}/${loadMoreOptions.maxTimes}`);
+      
+      try {
+        const response = await chrome.tabs.sendMessage(tab.id, {
+          action: 'CLICK_LOAD_MORE',
+          data: {
+            type: loadMoreOptions.type,
+            selector: loadMoreOptions.selector
+          }
+        });
+        
+        if (response.success && response.data?.clicked) {
+          successCount++;
+          await this.sleep(loadMoreOptions.interval * 1000);
+        } else {
+          this.addProgressLog(`⚠️ 未找到加载更多按钮`);
+          break;
+        }
+      } catch (e) {
+        this.addProgressLog(`⚠️ 加载更多失败: ${e.message}`);
+        break;
+      }
+    }
+    
+    return successCount;
+  }
+  
+  /**
+   * 执行滚动加载
+   */
+  async executeScrollLoad(scrollOptions) {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    
+    for (let i = 0; i < scrollOptions.times; i++) {
+      if (!this.isScraping) break;
+      
+      this.addProgressLog(`📜 滚动加载 ${i + 1}/${scrollOptions.times}`);
+      
+      await chrome.tabs.sendMessage(tab.id, {
+        action: 'SCROLL_PAGE',
+        data: { scrollToBottom: true }
+      });
+      
+      await this.sleep(scrollOptions.interval * 1000);
+    }
+  }
+  
+  /**
+   * 提取当前页数据
+   */
+  async extractCurrentPage(fieldsConfig) {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    
+    try {
+      const response = await chrome.tabs.sendMessage(tab.id, {
+        action: 'EXTRACT_DATA',
+        data: {
+          containerSelector: this.containerSelector,
+          fieldsConfig
+        }
+      });
+      
+      if (response.success) {
+        return response.data || [];
+      }
+    } catch (error) {
+      console.error('Extract failed:', error);
+    }
+    
+    return [];
+  }
+  
+  /**
+   * 前往下一页
+   */
+  async goToNextPage(paginationOptions) {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    
+    try {
+      const response = await chrome.tabs.sendMessage(tab.id, {
+        action: 'GO_TO_NEXT_PAGE',
+        data: paginationOptions
+      });
+      
+      return response.success && response.data?.navigated;
+    } catch (error) {
+      console.error('Pagination failed:', error);
+      return false;
+    }
+  }
+  
+  /**
+   * 构建字段配置
+   */
+  buildFieldsConfig() {
+    const fieldsConfig = {};
+    this.fields.forEach(f => {
+      if (f.name) {
+        let defaultSelectors = [];
+        if (f.type === 'link') {
+          defaultSelectors = ['a[href]', '[href]', `[class*="link"]`, `[class*="url"]`];
+        } else if (f.type === 'media') {
+          defaultSelectors = ['img[src]', 'img[data-src]', 'video[src]', '[class*="image"]', '[class*="img"]'];
+        } else if (f.type === 'time') {
+          defaultSelectors = ['time', '[datetime]', '[class*="date"]', '[class*="time"]'];
+        } else if (f.type === 'number') {
+          defaultSelectors = [`[class*="price"]`, `[class*="amount"]`, `[class*="num"]`, `[class*="count"]`];
+        } else {
+          defaultSelectors = [
+            'h1', 'h2', 'h3', 'h4',
+            `[class*="title"]`, `[class*="name"]`, 
+            `[class*="text"]`, `[class*="content"]`,
+            'p', 'span'
+          ];
+        }
+        
+        fieldsConfig[f.name] = {
+          selectors: f.selectors.length > 0 ? f.selectors : defaultSelectors,
+          extractType: f.type === 'link' || f.type === 'media' ? 'attribute' : 'text',
+          fieldType: f.type
+        };
+      }
+    });
+    return fieldsConfig;
+  }
+  
+  /**
+   * 更新进度统计
+   */
+  updateProgressStats(text) {
+    const stats = document.getElementById('progress-stats');
+    if (stats) stats.textContent = text;
+  }
+  
+  /**
+   * 添加进度日志
+   */
+  addProgressLog(message) {
+    const log = document.getElementById('progress-log');
+    if (log) {
+      const item = document.createElement('div');
+      item.className = 'log-item';
+      item.textContent = `${new Date().toLocaleTimeString()} - ${message}`;
+      log.appendChild(item);
+      log.scrollTop = log.scrollHeight;
+    }
+  }
+  
+  /**
+   * 更新预览表格
+   */
+  updatePreviewTable(fieldNames) {
+    const tbody = document.querySelector('#preview-table tbody');
+    if (!tbody) return;
+    
+    tbody.innerHTML = this.extractedData.slice(0, 20).map(row => 
+      `<tr>${fieldNames.map(name => 
+        `<td>${this.escapeHtml(this.truncate(row[name] || '', 30))}</td>`
+      ).join('')}</tr>`
+    ).join('');
+    
+    if (this.extractedData.length > 20) {
+      tbody.innerHTML += `<tr><td colspan="${fieldNames.length}" style="text-align:center;color:#666;">... 共 ${this.extractedData.length} 条数据</td></tr>`;
+    }
+  }
+  
+  /**
+   * 显示抓取完成
+   */
+  showScrapingComplete() {
+    const reportDiv = document.getElementById('extraction-report');
+    const fieldNames = this.fields.map(f => f.name).filter(n => n);
+    
+    const successCount = fieldNames.filter(name => 
+      this.extractedData.some(row => row[name])
+    ).length;
+    
+    reportDiv.innerHTML = `
+      <div class="report-summary">
+        <span class="stat-item stat-success">✅ ${successCount} 个字段提取成功</span>
+        <span class="stat-item">${this.extractedData.length} 条数据</span>
+      </div>
+    `;
+    
+    this.updatePreviewTable(fieldNames);
+  }
+  
+  /**
+   * 睡眠函数
+   */
+  sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
   }
   
   /**
@@ -150,11 +580,27 @@ class SidebarController {
    * 分析 DOM 结构
    */
   async analyzeDOMStructure() {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    const response = await chrome.tabs.sendMessage(tab.id, {
-      action: 'ANALYZE_DOM_STRUCTURE'
-    });
-    return response.data;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      console.log('[Sidebar] Analyzing DOM for tab:', tab.id, tab.url);
+      
+      const response = await chrome.tabs.sendMessage(tab.id, {
+        action: 'ANALYZE_DOM_STRUCTURE'
+      });
+      
+      console.log('[Sidebar] DOM analysis response:', response);
+      
+      if (!response || !response.success) {
+        console.warn('[Sidebar] DOM analysis failed, using fallback');
+        return { lists: [], pageInfo: {} };
+      }
+      
+      return response.data || { lists: [], pageInfo: {} };
+    } catch (error) {
+      console.error('[Sidebar] Error analyzing DOM:', error);
+      // 返回空结构，让 localAnalysis 使用默认值
+      return { lists: [], pageInfo: {} };
+    }
   }
   
   /**
@@ -190,19 +636,36 @@ class SidebarController {
    * 本地分析（无 AI 时使用）
    */
   localAnalysis(domAnalysis, userIntent) {
+    console.log('[Sidebar] localAnalysis input:', domAnalysis);
+    
     // 选择最可能的列表
-    const bestList = domAnalysis.lists?.[0] || {
+    const bestList = domAnalysis?.lists?.[0] || {
       selector: 'body',
       count: 1,
       sampleFields: []
     };
     
-    // 推断字段
-    const fields = bestList.sampleFields?.slice(0, 6) || [
-      { name: '标题', type: 'text', selector: 'h1, h2, h3, [class*="title"]' },
+    // 默认字段配置
+    const defaultFields = [
+      { name: '标题', type: 'text', selector: 'h1, h2, h3, h4, [class*="title"], [class*="name"]' },
       { name: '链接', type: 'link', selector: 'a[href]' },
-      { name: '图片', type: 'media', selector: 'img[src]' }
+      { name: '图片', type: 'media', selector: 'img' },
+      { name: '描述', type: 'text', selector: 'p, [class*="desc"], [class*="content"], [class*="summary"]' }
     ];
+    
+    // 推断字段 - 确保有有效的字段
+    let fields = [];
+    if (bestList.sampleFields && bestList.sampleFields.length > 0) {
+      fields = bestList.sampleFields.slice(0, 6);
+    } else {
+      fields = defaultFields;
+    }
+    
+    console.log('[Sidebar] localAnalysis result:', {
+      containerSelector: bestList.selector,
+      containerCount: bestList.count,
+      fields: fields
+    });
     
     return {
       containerSelector: bestList.selector,
@@ -632,9 +1095,7 @@ ${listsInfo || '未检测到明显列表'}
     });
     
     // 步骤特定操作
-    if (step === 2) {
-      this.previewData();
-    }
+    // 注意：步骤 2 的数据提取由 startScraping() 触发
     if (step === 3) {
       this.updateExportStats();
     }
@@ -659,13 +1120,36 @@ ${listsInfo || '未检测到明显列表'}
       const fieldsConfig = {};
       this.fields.forEach(f => {
         if (f.name) {
+          // 根据字段类型生成智能默认选择器
+          let defaultSelectors = [];
+          if (f.type === 'link') {
+            defaultSelectors = ['a[href]', '[href]', `[class*="link"]`, `[class*="url"]`];
+          } else if (f.type === 'media') {
+            defaultSelectors = ['img[src]', 'img[data-src]', 'video[src]', '[class*="image"]', '[class*="img"]'];
+          } else if (f.type === 'time') {
+            defaultSelectors = ['time', '[datetime]', '[class*="date"]', '[class*="time"]'];
+          } else if (f.type === 'number') {
+            defaultSelectors = [`[class*="price"]`, `[class*="amount"]`, `[class*="num"]`, `[class*="count"]`];
+          } else {
+            // 文本类型的默认选择器
+            defaultSelectors = [
+              'h1', 'h2', 'h3', 'h4',
+              `[class*="title"]`, `[class*="name"]`, 
+              `[class*="text"]`, `[class*="content"]`,
+              'p', 'span'
+            ];
+          }
+          
           fieldsConfig[f.name] = {
-            selectors: f.selectors.length > 0 ? f.selectors : [`[class*="${f.name}"]`, `[id*="${f.name}"]`],
+            selectors: f.selectors.length > 0 ? f.selectors : defaultSelectors,
             extractType: f.type === 'link' || f.type === 'media' ? 'attribute' : 'text',
             fieldType: f.type
           };
         }
       });
+      
+      console.log('[Preview] fieldsConfig:', fieldsConfig);
+      console.log('[Preview] containerSelector:', this.containerSelector);
       
       // 提取数据
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

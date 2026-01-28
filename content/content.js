@@ -159,44 +159,73 @@ function extractData(containerSelector, fieldsConfig) {
     ? document.querySelectorAll(containerSelector)
     : [document.body];
   
+  console.log('[ExtractData] containerSelector:', containerSelector, 'found:', containers.length);
+  console.log('[ExtractData] fieldsConfig:', fieldsConfig);
+  
   const results = [];
   
   for (const container of containers) {
     const row = {};
     
     for (const [fieldName, config] of Object.entries(fieldsConfig)) {
-      const { selectors, extractType = 'text' } = config;
+      const { selectors, extractType = 'text', fieldType } = config;
       
       for (const selector of selectors) {
         try {
-          const element = container.querySelector(selector);
+          // 处理 selector@attribute 格式
+          let actualSelector = selector;
+          let attrName = null;
+          
+          if (selector.includes('@')) {
+            const parts = selector.split('@');
+            actualSelector = parts[0];
+            attrName = parts[1];
+          }
+          
+          const element = container.querySelector(actualSelector);
           if (element) {
             let value;
-            if (extractType === 'attribute' && selector.includes('@')) {
-              const attrName = selector.split('@')[1];
+            
+            // 如果选择器明确指定了属性
+            if (attrName) {
               value = element.getAttribute(attrName);
-            } else {
+            }
+            // 根据 extractType 或 fieldType 决定提取方式
+            else if (extractType === 'attribute' || fieldType === 'link') {
+              // 链接类型优先获取 href
+              value = element.getAttribute('href') || element.getAttribute('src') || element.textContent?.trim();
+            }
+            else if (fieldType === 'media') {
+              // 媒体类型优先获取 src
+              value = element.getAttribute('src') || element.getAttribute('data-src') || element.getAttribute('href');
+            }
+            else {
+              // 默认提取文本
               value = element.textContent?.trim();
             }
             
             if (value) {
               row[fieldName] = value;
+              console.log(`[ExtractData] ${fieldName}: found value with selector "${actualSelector}":`, value.substring(0, 50));
               break;
             }
           }
         } catch (e) {
+          console.warn(`[ExtractData] Error with selector "${selector}":`, e.message);
           // 继续尝试下一个选择器
         }
       }
       
       if (!row[fieldName]) {
         row[fieldName] = null;
+        console.log(`[ExtractData] ${fieldName}: no value found`);
       }
     }
     
     results.push(row);
   }
   
+  console.log('[ExtractData] Results:', results.length, 'rows');
   return results;
 }
 

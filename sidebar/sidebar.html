@@ -101,10 +101,98 @@
             <div id="ai-chat-response" class="chat-response" style="display: none;"></div>
           </div>
           
+          <!-- 抓取选项 -->
+          <div class="scrape-options-section">
+            <div class="section-header">
+              <h3>⚙️ 抓取选项</h3>
+            </div>
+            <div class="scrape-options">
+              <!-- 滚动加载 -->
+              <div class="option-group">
+                <label class="option-checkbox">
+                  <input type="checkbox" id="opt-scroll-load" />
+                  <span class="checkmark"></span>
+                  <span class="option-label">📜 滚动加载</span>
+                </label>
+                <div class="option-detail" id="scroll-options" style="display: none;">
+                  <div class="sub-option">
+                    <label>滚动次数</label>
+                    <input type="number" id="scroll-times" value="3" min="1" max="50" />
+                  </div>
+                  <div class="sub-option">
+                    <label>间隔(秒)</label>
+                    <input type="number" id="scroll-interval" value="1" min="0.5" max="10" step="0.5" />
+                  </div>
+                </div>
+              </div>
+              
+              <!-- 加载更多 -->
+              <div class="option-group">
+                <label class="option-checkbox">
+                  <input type="checkbox" id="opt-load-more" />
+                  <span class="checkmark"></span>
+                  <span class="option-label">➕ 点击加载更多</span>
+                </label>
+                <div class="option-detail" id="load-more-options" style="display: none;">
+                  <div class="sub-option">
+                    <label>检测方式</label>
+                    <select id="load-more-type">
+                      <option value="auto">自动检测</option>
+                      <option value="selector">指定选择器</option>
+                    </select>
+                  </div>
+                  <div class="sub-option" id="load-more-selector-group" style="display: none;">
+                    <label>按钮选择器</label>
+                    <input type="text" id="load-more-selector" placeholder="例如: .load-more, [data-action='loadMore']" />
+                  </div>
+                  <div class="sub-option">
+                    <label>最大次数</label>
+                    <input type="number" id="load-more-times" value="5" min="1" max="50" />
+                  </div>
+                  <div class="sub-option">
+                    <label>间隔(秒)</label>
+                    <input type="number" id="load-more-interval" value="1.5" min="0.5" max="10" step="0.5" />
+                  </div>
+                </div>
+              </div>
+              
+              <!-- 翻页 -->
+              <div class="option-group">
+                <label class="option-checkbox">
+                  <input type="checkbox" id="opt-pagination" />
+                  <span class="checkmark"></span>
+                  <span class="option-label">📄 自动翻页</span>
+                </label>
+                <div class="option-detail" id="pagination-options" style="display: none;">
+                  <div class="sub-option">
+                    <label>翻页方式</label>
+                    <select id="pagination-type">
+                      <option value="auto">自动检测</option>
+                      <option value="click">点击按钮</option>
+                      <option value="url">URL 参数</option>
+                    </select>
+                  </div>
+                  <div class="sub-option" id="pagination-selector-group" style="display: none;">
+                    <label>下一页选择器</label>
+                    <input type="text" id="pagination-selector" placeholder="例如: .next-page, [aria-label='下一页']" />
+                  </div>
+                  <div class="sub-option" id="pagination-url-group" style="display: none;">
+                    <label>URL 模式</label>
+                    <input type="text" id="pagination-url-pattern" placeholder="例如: page={n} 或 ?p={n}" />
+                  </div>
+                  <div class="sub-option">
+                    <label>最大页数</label>
+                    <input type="number" id="max-pages" value="5" min="1" max="100" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          
           <!-- 操作按钮 -->
           <div class="action-buttons">
             <button class="btn-secondary" id="btn-reanalyze">🔄 重新分析</button>
-            <button class="btn-primary" id="btn-next-1">下一步 →</button>
+            <button class="btn-primary" id="btn-next-1">开始抓取 →</button>
           </div>
         </div>
       </section>
