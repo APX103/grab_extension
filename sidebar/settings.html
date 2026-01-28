@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>设置 - 智能网页爬取助手</title>
+  <link rel="stylesheet" href="sidebar.css">
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <div class="settings-container">
+    <header class="settings-header">
+      <a href="sidebar.html" class="back-link">← 返回</a>
+      <h1>⚙️ 设置</h1>
+    </header>
+    
+    <main class="settings-main">
+      <!-- AI API 配置 -->
+      <section class="settings-section">
+        <h2>🤖 AI API 配置</h2>
+        <p class="section-desc">配置智谱 AI API 以启用智能分析功能</p>
+        
+        <div class="form-group">
+          <label for="api-provider">API 提供商</label>
+          <select id="api-provider">
+            <option value="zhipu" selected>智谱 AI (GLM)</option>
+            <option value="openai">OpenAI</option>
+            <option value="custom">自定义</option>
+          </select>
+        </div>
+        
+        <div class="form-group">
+          <label for="api-endpoint">API 地址</label>
+          <input type="text" 
+                 id="api-endpoint" 
+                 placeholder="https://open.bigmodel.cn/api/paas/v4/chat/completions"
+                 value="https://open.bigmodel.cn/api/paas/v4/chat/completions" />
+        </div>
+        
+        <div class="form-group">
+          <label for="api-key">API Key</label>
+          <div class="input-with-button">
+            <input type="password" 
+                   id="api-key" 
+                   placeholder="请输入你的 API Key" />
+            <button type="button" class="btn-toggle-visibility" id="btn-toggle-key">
+              👁️
+            </button>
+          </div>
+          <p class="form-hint">
+            <a href="https://open.bigmodel.cn/" target="_blank">获取智谱 API Key →</a>
+          </p>
+        </div>
+        
+        <div class="form-group">
+          <label for="api-model">模型</label>
+          <select id="api-model">
+            <option value="glm-4-flash" selected>GLM-4-Flash (快速)</option>
+            <option value="glm-4">GLM-4 (标准)</option>
+            <option value="glm-4-plus">GLM-4-Plus (增强)</option>
+          </select>
+        </div>
+        
+        <div class="button-group">
+          <button class="btn-secondary" id="btn-test-api">
+            🔌 测试连接
+          </button>
+          <button class="btn-primary" id="btn-save-api">
+            💾 保存设置
+          </button>
+        </div>
+        
+        <div id="api-test-result" class="test-result" style="display: none;"></div>
+      </section>
+      
+      <!-- 其他设置 -->
+      <section class="settings-section">
+        <h2>📋 其他设置</h2>
+        
+        <div class="form-group checkbox-group">
+          <label>
+            <input type="checkbox" id="auto-detect-list" checked />
+            自动检测列表容器
+          </label>
+        </div>
+        
+        <div class="form-group checkbox-group">
+          <label>
+            <input type="checkbox" id="show-stability" checked />
+            显示选择器稳定性标签
+          </label>
+        </div>
+        
+        <div class="form-group checkbox-group">
+          <label>
+            <input type="checkbox" id="save-history" checked />
+            保存提取历史记录
+          </label>
+        </div>
+      </section>
+      
+      <!-- 关于 -->
+      <section class="settings-section">
+        <h2>ℹ️ 关于</h2>
+        <p class="about-text">
+          智能网页爬取助手 v1.0.0<br>
+          基于多层选择器策略的智能数据提取工具
+        </p>
+      </section>
+    </main>
+  </div>
+  
+  <script type="module" src="settings.js"></script>
+</body>
+</html>

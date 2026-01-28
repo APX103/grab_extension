@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>智能网页爬取助手</title>
+  <link rel="stylesheet" href="sidebar.css">
+  <link rel="stylesheet" href="components/selector-editor.css">
+</head>
+<body>
+  <div class="sidebar-container">
+    <!-- 头部 -->
+    <header class="sidebar-header">
+      <h1>🕷️ 智能爬取助手</h1>
+      <a href="settings.html" class="settings-link" title="设置">⚙️</a>
+    </header>
+    
+    <!-- 步骤指示器 -->
+    <div class="step-indicator">
+      <div class="step active" data-step="1">
+        <span class="step-number">1</span>
+        <span class="step-label">AI 分析</span>
+      </div>
+      <div class="step" data-step="2">
+        <span class="step-number">2</span>
+        <span class="step-label">预览</span>
+      </div>
+      <div class="step" data-step="3">
+        <span class="step-number">3</span>
+        <span class="step-label">导出</span>
+      </div>
+    </div>
+    
+    <!-- 主内容区 -->
+    <main class="sidebar-main">
+      <!-- Step 1: AI 分析 -->
+      <section class="step-content active" id="step-1">
+        <!-- 分析前 -->
+        <div id="before-analysis">
+          <h2>🔍 让 AI 分析页面</h2>
+          <p class="step-desc">AI 将自动识别页面中的数据列表，并推荐要提取的字段</p>
+          
+          <div class="form-group">
+            <label for="user-intent">描述你的需求（可选）</label>
+            <textarea 
+              id="user-intent" 
+              placeholder="例如：提取所有商品信息 / 获取文章列表 / 抓取价格和库存..."
+              rows="2"
+            ></textarea>
+          </div>
+          
+          <button class="btn-analyze-large" id="btn-analyze">
+            <span class="btn-icon">🤖</span>
+            <span class="btn-text">开始分析页面</span>
+          </button>
+          
+          <div id="analysis-status" class="analysis-status" style="display: none;">
+            <div class="loading-spinner"></div>
+            <span id="analysis-status-text">正在分析页面结构...</span>
+          </div>
+        </div>
+        
+        <!-- 分析后 -->
+        <div id="after-analysis" style="display: none;">
+          <h2>📊 分析结果</h2>
+          
+          <!-- 检测到的列表 -->
+          <div class="detected-list-card" id="detected-list-card">
+            <div class="card-header">
+              <span class="card-icon">📋</span>
+              <span class="card-title">检测到的数据列表</span>
+            </div>
+            <div class="card-body">
+              <code id="detected-selector"></code>
+              <span class="item-count" id="detected-count"></span>
+            </div>
+          </div>
+          
+          <!-- 推荐字段 -->
+          <div class="fields-section">
+            <div class="section-header">
+              <h3>📝 数据字段</h3>
+              <button class="btn-small" id="btn-add-field">+ 添加</button>
+            </div>
+            <div id="fields-container">
+              <!-- 字段列表将动态生成 -->
+            </div>
+          </div>
+          
+          <!-- AI 对话 -->
+          <div class="ai-chat-section">
+            <div class="section-header">
+              <h3>💬 与 AI 对话调整</h3>
+            </div>
+            <div class="chat-input-row">
+              <input type="text" 
+                     id="ai-chat-input" 
+                     placeholder="例如：添加一个价格字段 / 删除图片字段 / 把标题改成商品名..." />
+              <button class="btn-send" id="btn-ai-chat">发送</button>
+            </div>
+            <div id="ai-chat-response" class="chat-response" style="display: none;"></div>
+          </div>
+          
+          <!-- 操作按钮 -->
+          <div class="action-buttons">
+            <button class="btn-secondary" id="btn-reanalyze">🔄 重新分析</button>
+            <button class="btn-primary" id="btn-next-1">下一步 →</button>
+          </div>
+        </div>
+      </section>
+      
+      <!-- Step 2: 预览数据 -->
+      <section class="step-content" id="step-2">
+        <h2>👁️ 数据预览</h2>
+        
+        <!-- 提取报告 -->
+        <div id="extraction-report" class="extraction-report-mini">
+          <!-- 提取报告将动态生成 -->
+        </div>
+        
+        <!-- 数据表格 -->
+        <div id="preview-table-container">
+          <table id="preview-table">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        
+        <!-- 手动选择提示 -->
+        <div class="manual-select-hint" id="manual-select-hint" style="display: none;">
+          <p>⚠️ 部分字段提取失败，可以点击字段旁的 🎯 按钮手动选择元素</p>
+        </div>
+        
+        <div class="action-buttons">
+          <button class="btn-secondary" id="btn-back-1">← 返回修改</button>
+          <button class="btn-primary" id="btn-next-2">确认并导出 →</button>
+        </div>
+      </section>
+      
+      <!-- Step 3: 导出（原 Step 4） -->
+      
+      <!-- Step 3: 导出 -->
+      <section class="step-content" id="step-3">
+        <h2>📤 导出数据</h2>
+        
+        <div class="export-stats" id="export-stats">
+          <p>共提取 <strong id="total-rows">0</strong> 条数据，<strong id="total-fields">0</strong> 个字段</p>
+        </div>
+        
+        <div class="export-buttons">
+          <button class="btn-export-json" id="btn-export-json">
+            <span class="export-icon">{ }</span>
+            <span class="export-label">导出 JSON</span>
+          </button>
+          <button class="btn-export-csv" id="btn-export-csv">
+            <span class="export-icon">📊</span>
+            <span class="export-label">导出 CSV</span>
+          </button>
+        </div>
+        
+        <div class="action-buttons">
+          <button class="btn-secondary" id="btn-back-2">← 返回</button>
+          <button class="btn-primary" id="btn-new-task">🔄 新建任务</button>
+        </div>
+      </section>
+    </main>
+    
+    <!-- 选择器编辑器容器 -->
+    <div id="selector-editor-container"></div>
+  </div>
+  
+  <script type="module" src="sidebar.js"></script>
+</body>
+</html>

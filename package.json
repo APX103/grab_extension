@@ -1,0 +1,12 @@
+{
+  "name": "smart-web-scraper",
+  "version": "1.0.0",
+  "description": "基于 AI 的智能网页数据提取工具",
+  "type": "module",
+  "scripts": {
+    "test": "node tests/validators.test.js",
+    "test:selector": "node tests/selector-generator.test.js",
+    "test:engine": "node tests/extraction-engine.test.js",
+    "test:all": "node tests/validators.test.js && node tests/selector-generator.test.js && node tests/extraction-engine.test.js"
+  }
+}
