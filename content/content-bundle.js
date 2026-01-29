@@ -245,6 +245,11 @@
     
     try {
       switch (action) {
+        case 'PING':
+          // 用于检测 content script 是否已加载
+          sendResponse({ success: true, message: 'pong' });
+          break;
+        
         case 'START_ELEMENT_PICKER':
           startElementPicker(sendResponse);
           return true; // 异步响应
@@ -379,16 +384,45 @@
       : [document.body];
     
     console.log('[ExtractData] containerSelector:', containerSelector, 'found:', containers.length);
-    console.log('[ExtractData] fieldsConfig:', fieldsConfig);
+    console.log('[ExtractData] fieldsConfig:', JSON.stringify(fieldsConfig, null, 2));
+    
+    // 如果没有容器，直接返回
+    if (containers.length === 0) {
+      console.warn('[ExtractData] No containers found!');
+      return [];
+    }
+    
+    const firstContainer = containers[0];
+    console.log('[ExtractData] First container tag:', firstContainer.tagName);
+    console.log('[ExtractData] First container class:', firstContainer.className);
+    
+    // 智能选择器映射：当原选择器失败时，尝试在容器内找到合适的替代元素
+    const smartSelectors = buildSmartSelectors(firstContainer, fieldsConfig);
+    console.log('[ExtractData] Smart selectors built:', smartSelectors);
     
     const results = [];
     
-    for (const container of containers) {
+    for (let containerIndex = 0; containerIndex < containers.length; containerIndex++) {
+      const container = containers[containerIndex];
       const row = {};
+      const isFirstContainer = containerIndex === 0;
       
       for (const [fieldName, config] of Object.entries(fieldsConfig)) {
-        const { selectors, extractType = 'text', fieldType } = config;
+        const { extractType = 'text', fieldType } = config;
         
+        // 使用智能选择器（如果原选择器失败）
+        const selectors = smartSelectors[fieldName] || config.selectors || [];
+        
+        if (isFirstContainer) {
+          console.log(`[ExtractData] Field "${fieldName}": trying ${selectors?.length || 0} selectors:`, selectors);
+        }
+        
+        if (!selectors || selectors.length === 0) {
+          row[fieldName] = null;
+          continue;
+        }
+        
+        let found = false;
         for (const selector of selectors) {
           try {
             // 处理 selector@attribute 格式
@@ -401,51 +435,192 @@
               attrName = parts[1];
             }
             
-            const element = container.querySelector(actualSelector);
+            // 在容器内部查找
+            let element = container.querySelector(actualSelector);
+            
+            // 如果找不到，检查容器本身
+            if (!element && container.matches && container.matches(actualSelector)) {
+              element = container;
+            }
+            
+            if (isFirstContainer && !element) {
+              console.log(`[ExtractData]   Selector "${actualSelector}": not found`);
+            }
+            
             if (element) {
               let value;
               
-              // 如果选择器明确指定了属性
               if (attrName) {
                 value = element.getAttribute(attrName);
-              }
-              // 根据 extractType 或 fieldType 决定提取方式
-              else if (extractType === 'attribute' || fieldType === 'link') {
-                // 链接类型优先获取 href
+              } else if (extractType === 'attribute' || fieldType === 'link') {
                 value = element.getAttribute('href') || element.getAttribute('src') || element.textContent?.trim();
-              }
-              else if (fieldType === 'media') {
-                // 媒体类型优先获取 src
+              } else if (fieldType === 'media') {
                 value = element.getAttribute('src') || element.getAttribute('data-src') || element.getAttribute('href');
-              }
-              else {
-                // 默认提取文本
+              } else {
                 value = element.textContent?.trim();
               }
               
               if (value) {
                 row[fieldName] = value;
-                console.log(`[ExtractData] ${fieldName}: found value with selector "${actualSelector}":`, value.substring(0, 50));
+                if (isFirstContainer) {
+                  console.log(`[ExtractData]   ✓ "${fieldName}" = "${value.substring(0, 50)}..." (via ${actualSelector})`);
+                }
+                found = true;
                 break;
               }
             }
           } catch (e) {
-            console.warn(`[ExtractData] Error with selector "${selector}":`, e.message);
-            // 继续尝试下一个选择器
+            // 继续下一个选择器
           }
         }
         
-        if (!row[fieldName]) {
+        if (!found) {
           row[fieldName] = null;
-          console.log(`[ExtractData] ${fieldName}: no value found`);
         }
       }
       
       results.push(row);
     }
     
+    // 统计
+    if (results.length > 0) {
+      const firstRow = results[0];
+      const nonNullCount = Object.values(firstRow).filter(v => v !== null).length;
+      console.log(`[ExtractData] First row: ${nonNullCount}/${Object.keys(firstRow).length} fields have values`);
+    }
+    
     console.log('[ExtractData] Results:', results.length, 'rows');
     return results;
+  }
+  
+  /**
+   * 智能构建选择器：当原选择器在容器内不存在时，自动检测容器内的实际元素
+   */
+  function buildSmartSelectors(container, fieldsConfig) {
+    const smartSelectors = {};
+    
+    for (const [fieldName, config] of Object.entries(fieldsConfig)) {
+      const { selectors, fieldType } = config;
+      
+      // 先检查原选择器是否有效
+      let originalWorks = false;
+      if (selectors && selectors.length > 0) {
+        for (const sel of selectors) {
+          const actualSel = sel.includes('@') ? sel.split('@')[0] : sel;
+          try {
+            if (container.querySelector(actualSel)) {
+              originalWorks = true;
+              break;
+            }
+          } catch (e) {}
+        }
+      }
+      
+      if (originalWorks) {
+        smartSelectors[fieldName] = selectors;
+        continue;
+      }
+      
+      // 原选择器无效，根据字段类型智能检测
+      console.log(`[SmartSelectors] "${fieldName}" (${fieldType}): original selectors failed, auto-detecting...`);
+      
+      const detected = detectFieldInContainer(container, fieldType, fieldName);
+      if (detected) {
+        smartSelectors[fieldName] = [detected];
+        console.log(`[SmartSelectors]   ✓ Found: ${detected}`);
+      } else {
+        smartSelectors[fieldName] = selectors; // 保留原选择器作为后备
+        console.log(`[SmartSelectors]   ✗ No suitable element found`);
+      }
+    }
+    
+    return smartSelectors;
+  }
+  
+  /**
+   * 在容器内检测特定类型的字段
+   */
+  function detectFieldInContainer(container, fieldType, fieldName) {
+    const lowerName = (fieldName || '').toLowerCase();
+    
+    // 根据字段类型和名称检测
+    if (fieldType === 'link' || lowerName.includes('link') || lowerName.includes('url') || lowerName.includes('链接')) {
+      // 查找链接
+      const link = container.querySelector('a[href]:not([href="#"]):not([href="javascript:"])');
+      if (link) return 'a[href]@href';
+    }
+    
+    if (fieldType === 'media' || lowerName.includes('image') || lowerName.includes('img') || lowerName.includes('图片') || lowerName.includes('图像')) {
+      // 查找图片
+      const img = container.querySelector('img[src], img[data-src]');
+      if (img) {
+        if (img.src) return 'img@src';
+        if (img.dataset.src) return 'img@data-src';
+      }
+    }
+    
+    if (fieldType === 'number' || lowerName.includes('price') || lowerName.includes('价格') || lowerName.includes('金额')) {
+      // 查找价格相关元素
+      const priceSelectors = [
+        '[class*="price"]',
+        '[class*="cost"]',
+        '[class*="amount"]',
+        '[data-price]'
+      ];
+      for (const sel of priceSelectors) {
+        const el = container.querySelector(sel);
+        if (el && el.textContent?.trim()) {
+          return sel;
+        }
+      }
+    }
+    
+    if (lowerName.includes('title') || lowerName.includes('name') || lowerName.includes('标题') || lowerName.includes('名称')) {
+      // 查找标题
+      const titleSelectors = [
+        'h1', 'h2', 'h3', 'h4',
+        '[class*="title"]',
+        '[class*="name"]:not(input)',
+        '[class*="heading"]',
+        'a[href] span',
+        'a[href]'
+      ];
+      for (const sel of titleSelectors) {
+        const el = container.querySelector(sel);
+        if (el && el.textContent?.trim().length > 2) {
+          return sel;
+        }
+      }
+    }
+    
+    if (lowerName.includes('desc') || lowerName.includes('描述') || lowerName.includes('简介') || lowerName.includes('说明')) {
+      // 查找描述
+      const descSelectors = [
+        '[class*="desc"]',
+        '[class*="summary"]',
+        '[class*="intro"]',
+        '[class*="content"]',
+        'p'
+      ];
+      for (const sel of descSelectors) {
+        const el = container.querySelector(sel);
+        if (el && el.textContent?.trim().length > 10) {
+          return sel;
+        }
+      }
+    }
+    
+    if (lowerName.includes('id') || lowerName.includes('编号') || lowerName.includes('标识')) {
+      // 查找 ID
+      const el = container.querySelector('[data-product-number], [data-id], [data-sku]');
+      if (el) {
+        if (el.dataset.productNumber) return '[data-product-number]@data-product-number';
+        if (el.dataset.id) return '[data-id]@data-id';
+        if (el.dataset.sku) return '[data-sku]@data-sku';
+      }
+    }
+    
+    return null;
   }
 
   function getPageInfo() {
@@ -484,6 +659,7 @@
    * 分析 DOM 结构，找出可能的数据列表
    */
   function analyzeDOMStructure() {
+    console.log('[AnalyzeDOMStructure] Starting DOM analysis...');
     const lists = [];
     
     // 常见列表容器选择器
@@ -525,7 +701,23 @@
         const allSameParent = elements.every(el => el.parentElement === firstParent);
         
         if (allSameParent || elements.length >= 5) {
+          // 检查这个元素是否有足够的子元素（真正的容器应该有子元素）
+          const firstEl = elements[0];
+          const childCount = firstEl.querySelectorAll('*').length;
+          
+          // 如果元素内部没有子元素或子元素太少，可能不是好的容器
+          if (childCount < 2) {
+            console.log(`[AnalyzeDOMStructure] Skipping ".${cls}" - too few children (${childCount})`);
+            continue;
+          }
+          
           const sampleFields = extractSampleFields(elements[0]);
+          
+          console.log(`[AnalyzeDOMStructure] Found list ".${cls}": ${elements.length} items, ${sampleFields.length} fields`);
+          if (sampleFields.length > 0) {
+            console.log(`[AnalyzeDOMStructure]   Fields:`, sampleFields.map(f => `${f.name}(${f.selector})`).join(', '));
+          }
+          
           lists.push({
             selector: `.${cls}`,
             count: elements.length,
@@ -580,10 +772,13 @@
   function extractSampleFields(element) {
     if (!element) return [];
     
+    console.log('[ExtractSampleFields] Analyzing element:', element.tagName, element.className);
+    
     const fields = [];
     
     /**
      * 尝试多个选择器，返回第一个能匹配到有效内容的选择器
+     * 关键：返回的选择器必须能在容器内通过 querySelector 找到！
      */
     function findWorkingSelector(selectors, extractAttr = null) {
       for (const selector of selectors) {
@@ -598,16 +793,22 @@
             }
             
             if (value && value.length > 0) {
-              // 生成一个精确的选择器
-              const preciseSelector = generatePreciseSelector(el, element);
-              return {
-                selector: preciseSelector,
-                value: value.substring(0, 100),
-                element: el
-              };
+              // 重要：直接使用能匹配的选择器，不要再生成新的
+              // 先验证这个选择器确实能在容器内找到元素
+              const testEl = element.querySelector(selector);
+              if (testEl) {
+                console.log(`[ExtractSampleFields] ✓ Selector "${selector}" works, value: "${value.substring(0, 30)}..."`);
+                return {
+                  selector: selector,  // 直接使用原始选择器
+                  value: value.substring(0, 100),
+                  element: el
+                };
+              }
             }
           }
-        } catch (e) {}
+        } catch (e) {
+          console.log(`[ExtractSampleFields] Selector "${selector}" failed:`, e.message);
+        }
       }
       return null;
     }

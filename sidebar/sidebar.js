@@ -360,6 +360,11 @@ class SidebarController {
   async extractCurrentPage(fieldsConfig) {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     
+    console.log('[Sidebar] extractCurrentPage called');
+    console.log('[Sidebar] containerSelector:', this.containerSelector);
+    console.log('[Sidebar] fieldsConfig:', JSON.stringify(fieldsConfig, null, 2));
+    console.log('[Sidebar] this.fields:', JSON.stringify(this.fields, null, 2));
+    
     try {
       const response = await chrome.tabs.sendMessage(tab.id, {
         action: 'EXTRACT_DATA',
@@ -369,8 +374,22 @@ class SidebarController {
         }
       });
       
+      console.log('[Sidebar] EXTRACT_DATA response:', response);
+      
       if (response.success) {
-        return response.data || [];
+        // 检查数据质量
+        const data = response.data || [];
+        if (data.length > 0) {
+          const firstRow = data[0];
+          const nonNullFields = Object.entries(firstRow).filter(([k, v]) => v !== null);
+          console.log('[Sidebar] First row non-null fields:', nonNullFields);
+          
+          if (nonNullFields.length === 0) {
+            console.warn('[Sidebar] WARNING: All fields are null in first row!');
+            console.log('[Sidebar] First row:', firstRow);
+          }
+        }
+        return data;
       }
     } catch (error) {
       console.error('Extract failed:', error);
@@ -405,16 +424,21 @@ class SidebarController {
     const fieldsConfig = {};
     this.fields.forEach(f => {
       if (f.name) {
+        // 根据字段类型生成带属性提取标记的默认选择器
         let defaultSelectors = [];
         if (f.type === 'link') {
-          defaultSelectors = ['a[href]', '[href]', `[class*="link"]`, `[class*="url"]`];
+          // 链接类型：优先提取 href 属性
+          defaultSelectors = ['a[href]@href', 'a@href', '[href]@href', `[class*="link"] a@href`, `[class*="url"]@href`];
         } else if (f.type === 'media') {
-          defaultSelectors = ['img[src]', 'img[data-src]', 'video[src]', '[class*="image"]', '[class*="img"]'];
+          // 媒体类型：优先提取 src 属性
+          defaultSelectors = ['img@src', 'img@data-src', 'video@src', '[class*="image"] img@src', '[class*="img"] img@src', '[class*="thumb"] img@src'];
         } else if (f.type === 'time') {
-          defaultSelectors = ['time', '[datetime]', '[class*="date"]', '[class*="time"]'];
+          // 时间类型：优先提取 datetime 属性或文本
+          defaultSelectors = ['time@datetime', 'time', '[datetime]@datetime', '[class*="date"]', '[class*="time"]'];
         } else if (f.type === 'number') {
-          defaultSelectors = [`[class*="price"]`, `[class*="amount"]`, `[class*="num"]`, `[class*="count"]`];
+          defaultSelectors = [`[class*="price"]`, `[class*="amount"]`, `[class*="num"]`, `[class*="count"]`, `[class*="money"]`];
         } else {
+          // 文本类型
           defaultSelectors = [
             'h1', 'h2', 'h3', 'h4',
             `[class*="title"]`, `[class*="name"]`, 
@@ -423,8 +447,13 @@ class SidebarController {
           ];
         }
         
+        // 使用字段自带的选择器，如果没有则使用默认选择器
+        const selectors = f.selectors && f.selectors.length > 0 ? f.selectors : defaultSelectors;
+        
+        console.log(`[buildFieldsConfig] Field "${f.name}": type=${f.type}, using selectors:`, selectors);
+        
         fieldsConfig[f.name] = {
-          selectors: f.selectors.length > 0 ? f.selectors : defaultSelectors,
+          selectors: selectors,
           extractType: f.type === 'link' || f.type === 'media' ? 'attribute' : 'text',
           fieldType: f.type
         };
@@ -533,9 +562,23 @@ class SidebarController {
     document.getElementById('btn-analyze').disabled = true;
     
     try {
+      // 0. 先检查页面是否可访问
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (this.isRestrictedPage(tab?.url)) {
+        throw new Error('RESTRICTED_PAGE');
+      }
+      
       // 1. 获取页面信息
-      this.updateAnalysisStatus('正在获取页面结构...');
-      const pageInfo = await this.getPageInfo();
+      this.updateAnalysisStatus('正在连接页面...');
+      let pageInfo;
+      try {
+        pageInfo = await this.getPageInfo();
+      } catch (e) {
+        // 如果获取页面信息失败，尝试注入 content script
+        console.log('[Sidebar] getPageInfo failed, trying to inject content script');
+        await this.ensureContentScriptInjected(tab.id);
+        pageInfo = await this.getPageInfo();
+      }
       
       // 2. 分析页面 DOM
       this.updateAnalysisStatus('正在分析页面 DOM...');
@@ -584,6 +627,14 @@ class SidebarController {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       console.log('[Sidebar] Analyzing DOM for tab:', tab.id, tab.url);
       
+      // 检查是否是特殊页面
+      if (this.isRestrictedPage(tab.url)) {
+        throw new Error('RESTRICTED_PAGE');
+      }
+      
+      // 尝试注入 content script（如果尚未注入）
+      await this.ensureContentScriptInjected(tab.id);
+      
       const response = await chrome.tabs.sendMessage(tab.id, {
         action: 'ANALYZE_DOM_STRUCTURE'
       });
@@ -598,8 +649,61 @@ class SidebarController {
       return response.data || { lists: [], pageInfo: {} };
     } catch (error) {
       console.error('[Sidebar] Error analyzing DOM:', error);
+      
+      // 特殊处理连接错误
+      if (error.message?.includes('Could not establish connection') || 
+          error.message?.includes('Receiving end does not exist')) {
+        throw new Error('CONTENT_SCRIPT_NOT_LOADED');
+      }
+      
+      if (error.message === 'RESTRICTED_PAGE') {
+        throw error;
+      }
+      
       // 返回空结构，让 localAnalysis 使用默认值
       return { lists: [], pageInfo: {} };
+    }
+  }
+  
+  /**
+   * 检查是否是受限页面
+   */
+  isRestrictedPage(url) {
+    if (!url) return true;
+    const restrictedPrefixes = [
+      'chrome://',
+      'chrome-extension://',
+      'edge://',
+      'about:',
+      'file://',
+      'view-source:',
+      'devtools://'
+    ];
+    return restrictedPrefixes.some(prefix => url.startsWith(prefix));
+  }
+  
+  /**
+   * 确保 content script 已注入
+   */
+  async ensureContentScriptInjected(tabId) {
+    try {
+      // 尝试发送一个简单的 ping 消息
+      await chrome.tabs.sendMessage(tabId, { action: 'PING' });
+    } catch (error) {
+      // 如果失败，尝试手动注入
+      console.log('[Sidebar] Attempting to inject content script...');
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: tabId },
+          files: ['content/content-bundle.js']
+        });
+        // 等待脚本初始化
+        await this.sleep(500);
+        console.log('[Sidebar] Content script injected successfully');
+      } catch (injectError) {
+        console.error('[Sidebar] Failed to inject content script:', injectError);
+        throw new Error('CONTENT_SCRIPT_NOT_LOADED');
+      }
     }
   }
   
@@ -638,6 +742,19 @@ class SidebarController {
   localAnalysis(domAnalysis, userIntent) {
     console.log('[Sidebar] localAnalysis input:', domAnalysis);
     
+    // 详细显示检测到的列表
+    if (domAnalysis?.lists?.length > 0) {
+      console.log('[Sidebar] Detected lists:');
+      domAnalysis.lists.forEach((list, i) => {
+        console.log(`  ${i + 1}. selector="${list.selector}", count=${list.count}, fields=${list.sampleFields?.length || 0}`);
+        if (list.sampleFields) {
+          list.sampleFields.forEach(f => {
+            console.log(`      - ${f.name}: selector="${f.selector}", sample="${f.sample?.substring(0, 30)}..."`);
+          });
+        }
+      });
+    }
+    
     // 选择最可能的列表
     const bestList = domAnalysis?.lists?.[0] || {
       selector: 'body',
@@ -645,11 +762,11 @@ class SidebarController {
       sampleFields: []
     };
     
-    // 默认字段配置
+    // 默认字段配置 - 使用 @attr 格式明确指定属性提取
     const defaultFields = [
       { name: '标题', type: 'text', selector: 'h1, h2, h3, h4, [class*="title"], [class*="name"]' },
-      { name: '链接', type: 'link', selector: 'a[href]' },
-      { name: '图片', type: 'media', selector: 'img' },
+      { name: '链接', type: 'link', selector: 'a[href]@href' },
+      { name: '图片', type: 'media', selector: 'img@src' },
       { name: '描述', type: 'text', selector: 'p, [class*="desc"], [class*="content"], [class*="summary"]' }
     ];
     
@@ -738,6 +855,8 @@ ${listsInfo || '未检测到明显列表'}
    * 显示分析结果
    */
   showAnalysisResult(result) {
+    console.log('[Sidebar] showAnalysisResult called with:', result);
+    
     // 保存容器选择器
     this.containerSelector = result.containerSelector;
     
@@ -745,13 +864,27 @@ ${listsInfo || '未检测到明显列表'}
     document.getElementById('detected-selector').textContent = result.containerSelector;
     document.getElementById('detected-count').textContent = `找到 ${result.containerCount} 个数据项`;
     
-    // 设置字段
-    this.fields = result.fields.map((f, i) => ({
-      id: `field-${Date.now()}-${i}`,
-      name: f.name,
-      type: f.type || 'text',
-      selectors: f.selector ? [f.selector] : []
-    }));
+    // 设置字段 - 确保选择器被正确保存
+    this.fields = result.fields.map((f, i) => {
+      // 处理选择器：可能是 selector (单数) 或 selectors (数组)
+      let fieldSelectors = [];
+      if (f.selectors && Array.isArray(f.selectors)) {
+        fieldSelectors = f.selectors;
+      } else if (f.selector) {
+        fieldSelectors = [f.selector];
+      }
+      
+      console.log(`[Sidebar] Field "${f.name}": type=${f.type}, selectors=`, fieldSelectors, 'sample=', f.sample);
+      
+      return {
+        id: `field-${Date.now()}-${i}`,
+        name: f.name,
+        type: f.type || 'text',
+        selectors: fieldSelectors
+      };
+    });
+    
+    console.log('[Sidebar] Final this.fields:', this.fields);
     
     this.renderFields();
     
@@ -772,7 +905,21 @@ ${listsInfo || '未检测到明显列表'}
    * 显示分析错误
    */
   showAnalysisError(message) {
-    alert(`分析失败: ${message}\n\n请确保：\n1. 已在设置中配置 API Key\n2. 网络连接正常\n3. 页面已完全加载`);
+    let errorMsg = '';
+    let solution = '';
+    
+    if (message === 'CONTENT_SCRIPT_NOT_LOADED' || message.includes('Could not establish connection')) {
+      errorMsg = '无法连接到页面';
+      solution = '请刷新当前网页后重试。\n\n如果问题持续，请尝试：\n1. 关闭并重新打开该网页\n2. 在 chrome://extensions 中重新加载扩展';
+    } else if (message === 'RESTRICTED_PAGE') {
+      errorMsg = '无法在此页面使用';
+      solution = '此扩展无法在 Chrome 内部页面（如 chrome://、扩展页面等）上运行。\n\n请打开一个普通网页后再使用。';
+    } else {
+      errorMsg = message;
+      solution = '请确保：\n1. 已在设置中配置 API Key（可选）\n2. 网络连接正常\n3. 页面已完全加载';
+    }
+    
+    alert(`❌ ${errorMsg}\n\n${solution}`);
   }
   
   /**
